@@ -131,7 +131,7 @@ func asSchemaError(err error) error {
 		// nothing on the one error class this package went out of its way to
 		// name. For 42703 the Detail even names the column Postgres thought was
 		// meant.
-		return werr.Wrap(errors.Join(ErrSchemaMismatch, err))
+		return errors.Join(ErrSchemaMismatch, err)
 	}
 
 	return err

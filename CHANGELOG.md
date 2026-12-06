@@ -18,7 +18,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `outboxer: ` themselves instead of relying on the wrap to add it. Match with `errors.Is`,
   not on the text.
 
- — 2026-08-23
+## 0.5.0 — 2026-08-23
 
 Two findings about the LISTEN session, from opposite ends. A row committed while the
 relay was still dialling waited out a whole poll interval on every process start, and
