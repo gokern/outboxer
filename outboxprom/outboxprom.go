@@ -30,11 +30,11 @@
 package outboxprom
 
 import (
-	"fmt"
 	"math"
 	"strings"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/gokern/outboxer"
@@ -83,7 +83,7 @@ const (
 // package's sentinel rather than introducing a second one: a caller already
 // checks outboxer.ErrInvalidConfig around NewRelay and NewSampler.
 func invalidOption(format string, args ...any) error {
-	return fmt.Errorf("outboxprom: %w: %s", outboxer.ErrInvalidConfig, fmt.Sprintf(format, args...))
+	return werr.Wrapf(outboxer.ErrInvalidConfig, format, args...)
 }
 
 // Option configures [NewMetrics], [NewBacklog], or both.

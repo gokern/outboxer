@@ -2,10 +2,10 @@ package outboxer
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -77,7 +77,7 @@ func (r *Relay) awaitNotification(ctx context.Context, session *listener) bool {
 		default:
 		}
 	default:
-		r.failSession(ctx, session, fmt.Errorf("outboxer: listen on %s: %w", r.cfg.table, err))
+		r.failSession(ctx, session, werr.Wrapf(err, "listen on %s", r.cfg.table))
 	}
 
 	return true
@@ -172,11 +172,11 @@ func (r *Relay) dial(ctx context.Context) (*pgx.Conn, error) {
 
 	panicked := panics.Catch(func() { conn, err = r.cfg.dialer(ctx) })
 	if panicked != nil {
-		return nil, fmt.Errorf("outboxer: dial listener: %w", panicked)
+		return nil, werr.Wrapf(panicked, "dial listener")
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("outboxer: dial listener: %w", err)
+		return nil, werr.Wrapf(err, "dial listener")
 	}
 
 	if conn == nil {
@@ -190,7 +190,7 @@ func (r *Relay) dial(ctx context.Context) (*pgx.Conn, error) {
 	if err != nil {
 		closeConn(ctx, conn)
 
-		return nil, fmt.Errorf("outboxer: listen on %s: %w", r.cfg.table, err)
+		return nil, werr.Wrapf(err, "listen on %s", r.cfg.table)
 	}
 
 	// The subscription exists from here, so the dispatcher is told here and not

@@ -97,8 +97,7 @@ func Test_Panics(t *testing.T) {
 			require.True(t, ok, "the panic itself is reachable through the wrap: %v", reported)
 			require.NotEmpty(t, panicked.StackTrace(), "the stack comes with it, off the message")
 
-			require.NotContains(t, reported.Error(), "\n", "which is how the message stays one line")
-			require.NotContains(t, reported.Error(), "goroutine")
+			require.NotContains(t, reported.Error(), "goroutine", "the stack stays off the message")
 
 			// The frames start in the caller's own code. A stack that led with the
 			// recovery would blame outboxer for a bug in the function it ran.

@@ -2,10 +2,10 @@ package outboxer
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 )
 
 // dispatch claims and hands out work until the outbox is empty or the context
@@ -37,7 +37,7 @@ func (r *Relay) dispatch(ctx context.Context) error {
 				return nil //nolint:nilerr // cancellation is a clean stop, not a claim failure
 			}
 
-			return fmt.Errorf("outboxer: claim from %s: %w", r.cfg.table, err)
+			return werr.Wrapf(err, "claim from %s", r.cfg.table)
 		}
 
 		if seen == 0 {
@@ -86,8 +86,8 @@ func (r *Relay) freeSlots(ctx context.Context) (int, bool) {
 		select {
 		case <-r.slotFreed:
 		case <-stalled.C:
-			r.setFatal(fmt.Errorf("outboxer: %s: %w (%d in flight, twice one delivery's bound is %s)",
-				r.cfg.table, ErrPublishStalled, r.active.Load(), r.cfg.stallAfter))
+			r.setFatal(werr.Wrapf(ErrPublishStalled, "%s: %d in flight, twice one delivery's bound is %s",
+				r.cfg.table, r.active.Load(), r.cfg.stallAfter))
 
 			return 0, false
 		case <-ctx.Done():
@@ -147,12 +147,12 @@ func (r *Relay) claim(ctx context.Context, limit int) ([]Delivery, int, error) {
 
 		err = rows.Scan(&delivery.ID, &delivery.Attempt, &delivery.Topic, &delivery.Payload, &raw, &delivery.CreatedAt)
 		if err != nil {
-			return nil, seen, fmt.Errorf("scan claimed row: %w", asSchemaError(err))
+			return nil, seen, werr.Wrapf(asSchemaError(err), "scan claimed row")
 		}
 
 		delivery.Headers, err = decodeHeaders(raw)
 		if err != nil {
-			r.observeWarn(fmt.Errorf("outboxer: %s id=%d: %w", r.cfg.table, delivery.ID, err))
+			r.observeWarn(werr.Wrapf(err, "%s id=%d", r.cfg.table, delivery.ID))
 
 			continue
 		}
@@ -213,8 +213,8 @@ func (r *Relay) deliver(ctx context.Context, delivery Delivery) {
 		// due again at lease expiry, so the duplicate is already guaranteed;
 		// the only thing left to control is that it is one duplicate and not a
 		// stream of them, which means stopping.
-		r.setFatal(fmt.Errorf("outboxer: mark published in %s (id=%d): %w",
-			r.cfg.table, delivery.ID, asSchemaError(markErr)))
+		r.setFatal(werr.Wrapf(asSchemaError(markErr), "mark published in %s (id=%d)",
+			r.cfg.table, delivery.ID))
 	}
 
 	r.observePublish(context.WithoutCancel(ctx), delivery, nil)
@@ -241,7 +241,7 @@ func (r *Relay) publishOnce(ctx context.Context, delivery Delivery) error {
 
 	panicked := panics.Catch(func() { publishErr = r.publish(pubCtx, delivery) })
 	if panicked != nil {
-		return fmt.Errorf("outboxer: %s id=%d: %w", r.cfg.table, delivery.ID, panicked)
+		return werr.Wrapf(panicked, "%s id=%d", r.cfg.table, delivery.ID)
 	}
 
 	return publishErr

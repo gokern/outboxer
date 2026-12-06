@@ -2,9 +2,9 @@ package outboxer
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 )
 
 // Observer is how everything the relay does becomes visible. The package has no
@@ -148,6 +148,6 @@ func (r *Relay) observeWarn(err error) {
 // notePanic forwards a contained callback panic to Warned, if there was one.
 func (r *Relay) notePanic(field string, err error) {
 	if err != nil {
-		r.observeWarn(fmt.Errorf("outboxer: Observer.%s: %w", field, err))
+		r.observeWarn(werr.Wrapf(err, "Observer.%s", field))
 	}
 }

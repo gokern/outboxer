@@ -2,14 +2,13 @@ package outboxer
 
 import (
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// None of the sentinel texts names the package: every path out of it wraps
-// them with context that carries the one "outboxer: " prefix, so a prefix in
-// the sentinel would render twice.
+// Every exported sentinel text begins with the package name, so the error reads
+// the same wherever it is printed; the wraps around it carry only the operation.
 var (
 	// ErrInvalidConfig reports something the caller declared that this package
 	// refuses rather than clamping or ignoring, so a declared value and the
@@ -22,13 +21,13 @@ var (
 	// DialFunc returns a nil connection and a nil error. Check for it on the
 	// insert path too. Read as "storage failure" and retried, a nil handle
 	// retries forever.
-	ErrInvalidConfig = errors.New("invalid config")
+	ErrInvalidConfig = errors.New("outboxer: invalid config")
 
 	// ErrSchemaMismatch reports a table that does not match the contract: a
 	// missing table or a missing column, translated from the SQLSTATE Postgres
 	// raised on the first statement that touched it. This package never
 	// inspects the schema itself, so this is the only way it can be reported.
-	ErrSchemaMismatch = errors.New("schema mismatch")
+	ErrSchemaMismatch = errors.New("outboxer: schema mismatch")
 
 	// ErrInvalidMessage reports a message this package refuses to write: an
 	// empty topic, a nil payload, a negative delay, or a topic or header that
@@ -43,12 +42,12 @@ var (
 	// retries a poisoned message forever or gives up on a blip.
 	//
 	// Nothing was written when this is returned: a batch is rejected whole.
-	ErrInvalidMessage = errors.New("invalid message")
+	ErrInvalidMessage = errors.New("outboxer: invalid message")
 
 	// ErrAlreadyRun reports a second call to Run on the same Relay. A Relay is
 	// single-use, so a supervisor that restarts Run on error would otherwise
 	// spin here forever without being able to tell why.
-	ErrAlreadyRun = errors.New("relay has already been run")
+	ErrAlreadyRun = errors.New("outboxer: relay has already been run")
 
 	// ErrPublishStalled reports every publish slot occupied for twice as long
 	// as one delivery may legally take, and is returned by Run.
@@ -62,7 +61,7 @@ var (
 	//
 	// The goroutines it was waiting on are still running when Run returns.
 	// There is no way to reclaim them, and the doc for Run says so.
-	ErrPublishStalled = errors.New("no publish slot freed; a PublishFunc is not returning")
+	ErrPublishStalled = errors.New("outboxer: no publish slot freed; a PublishFunc is not returning")
 
 	// ErrShutdownIncomplete reports a Run that stopped waiting for publishes
 	// still in flight, and is returned by Run.
@@ -71,13 +70,13 @@ var (
 	// a caller may close its pool and exit. On this path they have not: they
 	// keep running detached, and a process that exits now leaves rows published
 	// but unmarked, each of which returns at lease expiry as a duplicate.
-	ErrShutdownIncomplete = errors.New("gave up waiting for in-flight publishes")
+	ErrShutdownIncomplete = errors.New("outboxer: gave up waiting for in-flight publishes")
 
 	// ErrRetryNegative reports a RetryFunc that returned a negative delay,
 	// clamped to zero. It arrives through Observer.Warned. Unclamped it would
 	// leave the row due in the past forever, so the clamp is not optional. But
 	// it is the caller's own policy misbehaving, and they should hear about it.
-	ErrRetryNegative = errors.New("retry policy returned a negative delay; clamped to 0")
+	ErrRetryNegative = errors.New("outboxer: retry policy returned a negative delay; clamped to 0")
 
 	// ErrHeadersNotStrings reports a headers column this package cannot
 	// represent, and arrives through Observer.Warned. Only a hand-written row
@@ -85,7 +84,7 @@ var (
 	//
 	// Skipping the row is not fatal to the relay. It keeps its lease and comes
 	// back, so the advisory repeats until somebody fixes the row.
-	ErrHeadersNotStrings = errors.New("headers are not a JSON object of strings")
+	ErrHeadersNotStrings = errors.New("outboxer: headers are not a JSON object of strings")
 )
 
 // The rest are internal: they give every failure a static base to be wrapped
@@ -132,7 +131,7 @@ func asSchemaError(err error) error {
 		// nothing on the one error class this package went out of its way to
 		// name. For 42703 the Detail even names the column Postgres thought was
 		// meant.
-		return fmt.Errorf("%w: %w", ErrSchemaMismatch, err)
+		return werr.Wrap(errors.Join(ErrSchemaMismatch, err))
 	}
 
 	return err
@@ -141,5 +140,5 @@ func asSchemaError(err error) error {
 // invalidConfig builds an ErrInvalidConfig with the offending value spelled
 // out, so the message names what to change rather than that something is wrong.
 func invalidConfig(format string, args ...any) error {
-	return fmt.Errorf("outboxer: %w: %s", ErrInvalidConfig, fmt.Sprintf(format, args...))
+	return werr.Wrapf(ErrInvalidConfig, format, args...)
 }

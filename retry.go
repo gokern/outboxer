@@ -2,10 +2,10 @@ package outboxer
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 )
 
 // retryDelay asks the caller's policy when a failed row is due again.
@@ -17,7 +17,7 @@ func (r *Relay) retryDelay(delivery Delivery, cause error) time.Duration {
 
 	panicked := panics.Catch(func() { delay = r.cfg.retry(delivery, cause) })
 	if panicked != nil {
-		r.observeWarn(fmt.Errorf("outboxer: %s id=%d: RetryFunc: %w", r.cfg.table, delivery.ID, panicked))
+		r.observeWarn(werr.Wrapf(panicked, "RetryFunc for %s id=%d", r.cfg.table, delivery.ID))
 
 		return r.cfg.lease
 	}
@@ -33,8 +33,8 @@ func (r *Relay) retryDelay(delivery Delivery, cause error) time.Duration {
 func (r *Relay) deferRow(ctx context.Context, delivery Delivery, cause error) {
 	delay := r.retryDelay(delivery, cause)
 	if delay < 0 {
-		r.observeWarn(fmt.Errorf("outboxer: %s id=%d: %w (%s)",
-			r.cfg.table, delivery.ID, ErrRetryNegative, delay))
+		r.observeWarn(werr.Wrapf(ErrRetryNegative, "%s id=%d: delay %s",
+			r.cfg.table, delivery.ID, delay))
 
 		delay = 0
 	}
@@ -44,8 +44,8 @@ func (r *Relay) deferRow(ctx context.Context, delivery Delivery, cause error) {
 
 	_, err := r.pool.Exec(deferCtx, r.stmt.deferTo, delivery.ID, delay.Seconds())
 	if err != nil {
-		r.observeWarn(fmt.Errorf("outboxer: defer %s id=%d by %s: %w",
-			r.cfg.table, delivery.ID, delay, asSchemaError(err)))
+		r.observeWarn(werr.Wrapf(asSchemaError(err), "defer %s id=%d by %s",
+			r.cfg.table, delivery.ID, delay))
 	} else {
 		r.noteDeferral(time.Now().Add(delay))
 	}
