@@ -134,7 +134,7 @@ linters:
           disabled: true # golines owns the width, at 120 rather than this rule's 80
         - name: receiver-naming
           arguments:
-            - maxLength: 2 # one or two letters, identical across a type's methods
+            - maxLength: 2 # one or two letters; revive checks agreement within a file, across files is review
         - name: var-naming
           arguments:
             - []
