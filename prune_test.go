@@ -385,12 +385,12 @@ type pruneCancellationTracer struct {
 	after  func()
 }
 
-func (tracer *pruneCancellationTracer) TraceQueryStart(
+func (p *pruneCancellationTracer) TraceQueryStart(
 	ctx context.Context,
 	_ *pgx.Conn,
 	data pgx.TraceQueryStartData,
 ) context.Context {
-	if (tracer.cancel != nil || tracer.after != nil) && strings.Contains(data.SQL, "DELETE FROM") {
+	if (p.cancel != nil || p.after != nil) && strings.Contains(data.SQL, "DELETE FROM") {
 		return context.WithValue(ctx, pruneCancelKey{}, true)
 	}
 
@@ -399,14 +399,14 @@ func (tracer *pruneCancellationTracer) TraceQueryStart(
 
 type pruneCancelKey struct{}
 
-func (tracer *pruneCancellationTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+func (p *pruneCancellationTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
 	pruning, ok := ctx.Value(pruneCancelKey{}).(bool)
 	if data.Err == nil && ok && pruning {
-		if tracer.cancel != nil {
-			tracer.cancel()
+		if p.cancel != nil {
+			p.cancel()
 		}
-		if tracer.after != nil {
-			tracer.after()
+		if p.after != nil {
+			p.after()
 		}
 	}
 }
