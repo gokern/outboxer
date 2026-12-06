@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -141,7 +142,7 @@ func (s *Sampler) Stats(ctx context.Context) (Stats, error) {
 
 	err := s.db.QueryRow(ctx, s.sql).Scan(&stats.Pending, &stats.Due, &seconds, &stats.PeakAttempts)
 	if err != nil {
-		return empty, fmt.Errorf("outboxer: sample %s: %w", s.table, asSchemaError(err))
+		return empty, werr.Wrapf(asSchemaError(err), "sample %s", s.table)
 	}
 
 	stats.OldestAge = time.Duration(seconds * float64(time.Second))

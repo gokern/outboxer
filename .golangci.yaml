@@ -35,12 +35,6 @@ linters:
     - wsl # deprecated alias of wsl_v5, which default: all still enables
     - wsl_v5 # whitespace cuddling rules are too noisy for this codebase
     - exhaustruct # deprecated; exhaustruct_v5 is already on via default: all
-    # This package wraps where an error crosses its API, not where pgx returns
-    # one: claim and the other internal helpers pass through, and dispatch adds
-    # "outboxer: claim from <table>". wrapcheck cannot see that boundary and
-    # flags the helpers, so it is silent here only by accident of asSchemaError
-    # standing between the pgx call and the return.
-    - wrapcheck
 
   settings:
     ireturn:
@@ -65,6 +59,7 @@ linters:
             - $gostd
             - github.com/gokern/outboxer # the package's own test binaries
             - github.com/gokern/panics # the shared recovered-panic type
+            - github.com/gokern/werr/v2 # every error leaves the package wrapped, with its call site
             - github.com/jackc/pgx/v5 # the module's only external dependency
             - github.com/stretchr/testify # test-only, and stays that way
             - go.uber.org/goleak # test-only, and stays that way
@@ -81,6 +76,7 @@ linters:
             - $gostd
             - github.com/gokern/outboxer
             - github.com/gokern/panics # the shared recovered-panic type, for the warning label
+            - github.com/gokern/werr/v2 # the wrap every error leaves the package with
             - github.com/jackc/pgx/v5
             - github.com/stretchr/testify
             - github.com/prometheus/client_golang # outboxprom's reason to exist
@@ -188,3 +184,4 @@ linters:
           - ireturn # a generic test helper returns its type parameter
           - maintidx # driven by the size of the table, not by any complexity in it
           - testableexamples # the examples need a live Postgres, so they are compile-only
+          - wrapcheck # a test hands a helper's error straight back to the assertion that reads it

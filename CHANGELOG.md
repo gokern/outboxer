@@ -3,6 +3,21 @@
 Notable changes to `outboxer`. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **Errors leave the package wrapped by [`werr`](https://github.com/gokern/werr).** Every
+  error `outboxer` and `outboxprom` return or report through `Observer.Warned` now carries
+  the call site of the layer that produced it, and the dependency is `github.com/gokern/werr/v2`.
+  `errors.Is` and `errors.As` see exactly what they saw before; `ErrInvalidMessage`,
+  `ErrHeadersNotStrings` and `ErrSchemaMismatch` are joined with their cause, so both stay
+  matchable.
+- **The text of every error changes.** `Error()` renders through `werr`'s formatter (the
+  wrapped operation, then the call-site frames), and the exported sentinels now begin with
+  `outboxer: ` themselves instead of relying on the wrap to add it. Match with `errors.Is`,
+  not on the text.
+
 ## 0.5.0 — 2026-08-23
 
 Two findings about the LISTEN session, from opposite ends. A row committed while the

@@ -2,8 +2,9 @@ package outboxer
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 )
 
 // wait blocks until there might be work again, and answers that from five
@@ -126,7 +127,7 @@ func (r *Relay) nextDue(ctx context.Context) (time.Time, bool) {
 	err := r.pool.QueryRow(ctx, r.stmt.nextDue, minWait.Seconds()).Scan(&due)
 	if err != nil {
 		if ctx.Err() == nil {
-			r.observeWarn(fmt.Errorf("outboxer: read next due row in %s: %w", r.cfg.table, asSchemaError(err)))
+			r.observeWarn(werr.Wrapf(asSchemaError(err), "read next due row in %s", r.cfg.table))
 		}
 
 		return time.Time{}, false
