@@ -2,6 +2,7 @@ package outboxer
 
 import (
 	"context"
+	"reflect"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
@@ -149,5 +150,90 @@ func (r *Relay) observeWarn(err error) {
 func (r *Relay) notePanic(field string, err error) {
 	if err != nil {
 		r.observeWarn(werr.Wrapf(err, "Observer.%s", field))
+	}
+}
+
+// Observers combines several observers into one that calls each of them, in the
+// order given, for every event. A nil field of one observer is skipped for that
+// observer only, and a field that no observer sets stays nil, so the relay's
+// "nil means not called" rule holds for the result.
+//
+// The callbacks run one after another on the relay's goroutine, so the cost of
+// the slowest one is added to the others. A panic in one callback is contained
+// by the relay as usual and skips the callbacks after it for that event.
+func Observers(observers ...Observer) Observer {
+	return Observer{
+		Published: fanOutPublished(gather(observers, func(o Observer) func(context.Context, Delivery, error) {
+			return o.Published
+		})),
+		Woke: fanOutWoke(gather(observers, func(o Observer) func() { return o.Woke })),
+		ListenerChanged: fanOutErr(gather(observers, func(o Observer) func(error) {
+			return o.ListenerChanged
+		})),
+		Pruned: fanOutPruned(gather(observers, func(o Observer) func(int64, error) { return o.Pruned })),
+		Warned: fanOutErr(gather(observers, func(o Observer) func(error) { return o.Warned })),
+	}
+}
+
+// gather collects the non-nil callbacks that pick selects, in order.
+func gather[F any](observers []Observer, pick func(Observer) F) []F {
+	var fns []F
+
+	for _, observer := range observers {
+		fn := pick(observer)
+		// A nil func stored in any is not a nil interface, so ask the value.
+		if !reflect.ValueOf(fn).IsNil() {
+			fns = append(fns, fn)
+		}
+	}
+
+	return fns
+}
+
+func fanOutPublished(fns []func(context.Context, Delivery, error)) func(context.Context, Delivery, error) {
+	if len(fns) == 0 {
+		return nil
+	}
+
+	return func(ctx context.Context, delivery Delivery, err error) {
+		for _, fn := range fns {
+			fn(ctx, delivery, err)
+		}
+	}
+}
+
+func fanOutWoke(fns []func()) func() {
+	if len(fns) == 0 {
+		return nil
+	}
+
+	return func() {
+		for _, fn := range fns {
+			fn()
+		}
+	}
+}
+
+func fanOutErr(fns []func(error)) func(error) {
+	if len(fns) == 0 {
+		return nil
+	}
+
+	return func(err error) {
+		for _, fn := range fns {
+			fn(err)
+		}
+	}
+}
+
+func fanOutPruned(fns []func(int64, error)) func(int64, error) {
+	if len(fns) == 0 {
+		return nil
+	}
+
+	return func(deleted int64, err error) {
+		for _, fn := range fns {
+			fn(deleted, err)
+		}
 	}
 }

@@ -21,10 +21,6 @@ import (
 // test build, and adding one is a decision to test something the public surface
 // genuinely cannot express.
 
-// MarkTimeout exposes the internal post-publish bound so a test can compute the
-// same legal lease NewRelay does.
-const MarkTimeout = markTimeout
-
 // ScanStatementsForTest renders the statements whose WHERE clause drives an
 // index scan, keyed by name, so a test can ask the planner what it makes of
 // each. Nothing short of the plan distinguishes a predicate PostgreSQL can seek
@@ -49,8 +45,8 @@ func SampleStatementForTest(table string) string {
 
 // StallAfterForTest shortens the stall threshold on an already-built relay.
 //
-// The threshold is twice the publish timeout plus the internal mark bound, and
-// that bound is deliberately not a knob, so the shortest stall a caller can
+// The threshold is twice the publish timeout plus MarkTimeout, and that bound is
+// deliberately not a knob, so the shortest stall a caller can
 // configure still takes ten seconds to declare itself. A test that waits that
 // long to watch one timer fire is a test nobody runs.
 func StallAfterForTest(r *Relay, after time.Duration) {

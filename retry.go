@@ -39,7 +39,7 @@ func (r *Relay) deferRow(ctx context.Context, delivery Delivery, cause error) {
 		delay = 0
 	}
 
-	deferCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), markTimeout)
+	deferCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), MarkTimeout)
 	defer cancel()
 
 	_, err := r.pool.Exec(deferCtx, r.stmt.deferTo, delivery.ID, delay.Seconds())

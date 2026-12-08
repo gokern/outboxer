@@ -209,7 +209,7 @@ read values back from: you already hold them.
 | `WithRetention` | 0 (off) | removes published rows older than this age |
 | `WithMaxPublishedRows` | 0 (off) | keeps at most this many newest published rows after an unobstructed sweep; pending rows are never deleted |
 | `WithPruneInterval` | 1h, or the retention window when shorter | how often cleanup sweeps; needs either retention policy, and refused if longer than an enabled age window |
-| `WithRetry` | one lease | when a failed row becomes due again |
+| `WithRetry` | one lease | when a failed row becomes due again; `ExponentialBackoff` is a ready-made policy |
 | `WithDialer` | none (poll-only) | how to open the dedicated LISTEN session |
 | `WithObserver` | none | everything the relay reports |
 
@@ -225,6 +225,27 @@ filesystem usage. Each count cutoff lookup scans up to `maxRows + 1` visible
 published index entries; it is not constant-time. Choose the interval against
 measured publication and cleanup rates. PostgreSQL vacuum reclaims deleted
 space for reuse; deletion alone does not shrink database files.
+
+### Retry backoff
+
+`WithRetry` takes any `RetryFunc`. For the common case, `ExponentialBackoff(base, limit)`
+is ready to use:
+
+```go
+outboxer.WithRetry(outboxer.ExponentialBackoff(time.Second, 30*time.Second))
+```
+
+The ceiling for attempt *n* is `base·2^(n-1)`, bounded by `limit`. The delay is drawn
+uniformly from `[ceiling/2, ceiling]` ("equal jitter"), so `limit` is the longest a row is
+ever deferred, a retry never lands near zero against a dependency that is already failing,
+and replicas that failed together still spread out. A non-positive `base` retries on the
+next dispatch pass; a `limit` below `base` is raised to `base`.
+
+### Sizing the lease
+
+The lease must exceed the publish timeout plus `MarkTimeout`, the bound on the
+post-publish mark and the deferral write. It is exported so a caller computes against the
+value instead of copying it. It is a bound, not a default, and it is not configurable.
 
 **No default is exported.** A caller who needs to compute with an interval, a liveness
 window say, should declare that interval and compute from what they declared. A number
@@ -346,6 +367,9 @@ answers both with the same signal, a liveness probe for instance, since a relay 
 reach the broker is failing but not wedged.
 
 All of them run on the relay's own goroutines. Hand work off instead of blocking in one.
+
+`Observers(a, b, ...)` combines several observers into one that calls each in order, so a
+logger and a metrics collector can both listen without a hand-written fan-out.
 
 ### Sampler, and the same reading in SQL
 

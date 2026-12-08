@@ -62,12 +62,13 @@ const (
 	defaultPublishTimeout = 5 * time.Second
 	defaultPollInterval   = 10 * time.Second
 
-	// markTimeout bounds the post-publish mark and the deferral write, which
+	// MarkTimeout bounds the post-publish mark and the deferral write, which
 	// run on contexts detached from cancellation and would otherwise have no
-	// bound at all. It is deliberately not an option: it is one side of the
-	// lease invariant NewRelay enforces, and a knob here would be a third
-	// number every caller has to reason about to keep two replicas off one
-	// row.
+	// bound at all. It is exported so a caller sizing a lease reads the bound
+	// instead of copying it: a lease must exceed the publish timeout plus this.
+	// It is deliberately not an option: it is one side of the lease invariant
+	// NewRelay enforces, and a knob here would be a third number every caller
+	// has to reason about to keep two replicas off one row.
 	//
 	// It fires on any wait long enough, not only on a wedged connection. An
 	// ordinary lock will do it: a migration holding ACCESS EXCLUSIVE on the
@@ -75,7 +76,7 @@ const (
 	// been published, the relay stops, and the row comes back at lease expiry
 	// as a duplicate. That is why the reference DDL says not to take that lock
 	// while a relay is running.
-	markTimeout = 5 * time.Second
+	MarkTimeout = 5 * time.Second
 
 	// defaultPruneInterval is how often retention sweeps, with a leading sweep
 	// at startup so a process that restarts more often than this still prunes.
@@ -276,8 +277,8 @@ func WithMaxConcurrency(n int) RelayOption {
 // crashed worker and nothing else: a process that died ran no callback and
 // could report nothing, so the only thing that can release its rows is time.
 //
-// NewRelay refuses a lease that does not exceed the publish timeout plus the
-// internal mark bound, because a shorter one lets a second replica reclaim a
+// NewRelay refuses a lease that does not exceed the publish timeout plus
+// [MarkTimeout], because a shorter one lets a second replica reclaim a
 // row the first is still publishing. The refused inequality covers those two
 // bounds and nothing else — the claim's round trip, goroutine scheduling and
 // the mark's travel all sit outside it — so leave slack above the floor
@@ -483,10 +484,10 @@ func buildRelayConfig(opts []RelayOption) (relayConfig, error) {
 		}
 	}
 
-	if cfg.lease <= cfg.publishTimeout+markTimeout {
+	if cfg.lease <= cfg.publishTimeout+MarkTimeout {
 		return empty, invalidConfig(
-			"lease %s must exceed publish timeout %s plus the internal mark bound %s (%s)",
-			cfg.lease, cfg.publishTimeout, markTimeout, cfg.publishTimeout+markTimeout)
+			"lease %s must exceed publish timeout %s plus MarkTimeout %s (%s)",
+			cfg.lease, cfg.publishTimeout, MarkTimeout, cfg.publishTimeout+MarkTimeout)
 	}
 
 	err := resolvePruneInterval(&cfg)
@@ -499,7 +500,7 @@ func buildRelayConfig(opts []RelayOption) (relayConfig, error) {
 		cfg.retry = func(Delivery, error) time.Duration { return lease }
 	}
 
-	cfg.stallAfter = stallBoundMultiple * (cfg.publishTimeout + markTimeout)
+	cfg.stallAfter = stallBoundMultiple * (cfg.publishTimeout + MarkTimeout)
 
 	return cfg, nil
 }
