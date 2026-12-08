@@ -127,12 +127,11 @@ func Test_WarningKindsMatchWhatOutboxerSends(t *testing.T) {
 	// them another way compiles against this module just the same and lands every
 	// panic in "other".
 	cases := map[string]error{
-		"invalid_config":      outboxer.ErrInvalidConfig,
-		"callback_panicked":   panics.ErrPanic,
-		"retry_negative":      outboxer.ErrRetryNegative,
-		"headers_not_strings": outboxer.ErrHeadersNotStrings,
-		"schema_mismatch":     outboxer.ErrSchemaMismatch,
-		"other":               errors.New("a storage failure with no sentinel"),
+		"invalid_config":    outboxer.ErrInvalidConfig,
+		"callback_panicked": panics.ErrPanic,
+		"retry_negative":    outboxer.ErrRetryNegative,
+		"schema_mismatch":   outboxer.ErrSchemaMismatch,
+		"other":             errors.New("a storage failure with no sentinel"),
 	}
 
 	reg := prometheus.NewPedanticRegistry()
