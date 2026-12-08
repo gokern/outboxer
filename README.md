@@ -226,6 +226,10 @@ published index entries; it is not constant-time. Choose the interval against
 measured publication and cleanup rates. PostgreSQL vacuum reclaims deleted
 space for reuse; deletion alone does not shrink database files.
 
+**No default is exported.** A caller who needs to compute with an interval, a liveness
+window say, should declare that interval and compute from what they declared. A number
+inherited from this package changes silently when this package changes its mind.
+
 ### Retry backoff
 
 `WithRetry` takes any `RetryFunc`. For the common case, `ExponentialBackoff(base, limit)`
@@ -243,18 +247,11 @@ next dispatch pass; a `limit` below `base` is raised to `base`.
 
 ### Sizing the lease
 
-The lease must exceed the publish timeout plus `MarkTimeout`, the bound on the
-post-publish mark and the deferral write. It is exported so a caller computes against the
-value instead of copying it. It is a bound, not a default, and it is not configurable.
-
-**No default is exported.** A caller who needs to compute with an interval, a liveness
-window say, should declare that interval and compute from what they declared. A number
-inherited from this package changes silently when this package changes its mind.
-
-`NewRelay` refuses a lease that does not exceed the publish timeout plus an internal 5s mark
-bound, because a shorter one lets a second replica reclaim a row the first is still
-publishing. The error names all three durations, so a legal lease can be computed from it
-without knowing the constant.
+`NewRelay` refuses a lease that does not exceed the publish timeout plus `MarkTimeout`, the
+bound on the post-publish mark and the deferral write, because a shorter one lets a second
+replica reclaim a row the first is still publishing. `MarkTimeout` is exported so a caller
+computes a legal lease from it instead of copying the value. It is a bound, not a default,
+and it is not configurable. The error names all three durations.
 
 A `PollInterval` at or above `Lease` is *reported*, not refused. A longer poll delays the
 reclaim of a crashed replica's row, which is slower but not wrong.
