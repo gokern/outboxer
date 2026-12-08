@@ -204,7 +204,7 @@ func (r *Relay) deliver(ctx context.Context, delivery Delivery) {
 		return
 	}
 
-	markCtx, cancelMark := context.WithTimeout(context.WithoutCancel(ctx), markTimeout)
+	markCtx, cancelMark := context.WithTimeout(context.WithoutCancel(ctx), MarkTimeout)
 	defer cancelMark()
 
 	_, markErr := r.pool.Exec(markCtx, r.stmt.mark, delivery.ID)

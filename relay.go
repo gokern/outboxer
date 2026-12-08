@@ -93,11 +93,11 @@ type Relay struct {
 //
 // It validates the configuration as a whole, which is why the settings are one
 // value rather than a set of closures. The invariant worth naming here is
-// lease > publish timeout + the internal mark bound. A shorter lease lets a
+// lease > publish timeout + MarkTimeout. A shorter lease lets a
 // second replica reclaim a row the first is still publishing, and a broker's
 // dedupe window cannot be relied on to absorb the duplicate that follows. The
-// error spells out all three durations, the internal one included, so a legal
-// lease can be computed without knowing this package's constants.
+// error spells out all three durations, and MarkTimeout is exported, so a legal
+// lease can be computed without copying the constant.
 //
 // A poll interval at or above the lease is reported through Observer.Warned
 // instead of refused. It delays the reclaim of a crashed replica's row, which
@@ -274,7 +274,7 @@ func (r *Relay) awaitInflight() {
 		close(done)
 	}()
 
-	timer := time.NewTimer(r.cfg.publishTimeout + markTimeout)
+	timer := time.NewTimer(r.cfg.publishTimeout + MarkTimeout)
 	defer timer.Stop()
 
 	select {
@@ -286,7 +286,7 @@ func (r *Relay) awaitInflight() {
 		// which is every caller by default, would otherwise see a textbook
 		// clean shutdown.
 		r.setFatal(werr.Wrapf(ErrShutdownIncomplete, "%s: %d still running after %s",
-			r.cfg.table, r.active.Load(), r.cfg.publishTimeout+markTimeout))
+			r.cfg.table, r.active.Load(), r.cfg.publishTimeout+MarkTimeout))
 	}
 }
 

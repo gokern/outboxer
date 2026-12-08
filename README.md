@@ -209,7 +209,7 @@ read values back from: you already hold them.
 | `WithRetention` | 0 (off) | removes published rows older than this age |
 | `WithMaxPublishedRows` | 0 (off) | keeps at most this many newest published rows after an unobstructed sweep; pending rows are never deleted |
 | `WithPruneInterval` | 1h, or the retention window when shorter | how often cleanup sweeps; needs either retention policy, and refused if longer than an enabled age window |
-| `WithRetry` | one lease | when a failed row becomes due again |
+| `WithRetry` | one lease | when a failed row becomes due again; `ExponentialBackoff` is a ready-made policy |
 | `WithDialer` | none (poll-only) | how to open the dedicated LISTEN session |
 | `WithObserver` | none | everything the relay reports |
 
@@ -230,10 +230,28 @@ space for reuse; deletion alone does not shrink database files.
 window say, should declare that interval and compute from what they declared. A number
 inherited from this package changes silently when this package changes its mind.
 
-`NewRelay` refuses a lease that does not exceed the publish timeout plus an internal 5s mark
-bound, because a shorter one lets a second replica reclaim a row the first is still
-publishing. The error names all three durations, so a legal lease can be computed from it
-without knowing the constant.
+### Retry backoff
+
+`WithRetry` takes any `RetryFunc`. For the common case, `ExponentialBackoff(base, limit)`
+is ready to use:
+
+```go
+outboxer.WithRetry(outboxer.ExponentialBackoff(time.Second, 30*time.Second))
+```
+
+The ceiling for attempt *n* is `base·2^(n-1)`, bounded by `limit`. The delay is drawn
+uniformly from `[ceiling/2, ceiling]` ("equal jitter"), so `limit` is the longest a row is
+ever deferred, a retry never lands near zero against a dependency that is already failing,
+and replicas that failed together still spread out. A non-positive `base` retries on the
+next dispatch pass; a `limit` below `base` is raised to `base`.
+
+### Sizing the lease
+
+`NewRelay` refuses a lease that does not exceed the publish timeout plus `MarkTimeout`, the
+bound on the post-publish mark and the deferral write, because a shorter one lets a second
+replica reclaim a row the first is still publishing. `MarkTimeout` is exported so a caller
+computes a legal lease from it instead of copying the value. It is a bound, not a default,
+and it is not configurable. The error names all three durations.
 
 A `PollInterval` at or above `Lease` is *reported*, not refused. A longer poll delays the
 reclaim of a crashed replica's row, which is slower but not wrong.
@@ -346,6 +364,9 @@ answers both with the same signal, a liveness probe for instance, since a relay 
 reach the broker is failing but not wedged.
 
 All of them run on the relay's own goroutines. Hand work off instead of blocking in one.
+
+`Observers(a, b, ...)` combines several observers into one that calls each in order, so a
+logger and a metrics collector can both listen without a hand-written fan-out.
 
 ### Sampler, and the same reading in SQL
 

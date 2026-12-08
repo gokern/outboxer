@@ -5,6 +5,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- **`ExponentialBackoff(base, limit) RetryFunc`.** A ready-made policy for `WithRetry`: the
+  delay doubles from `base` up to `limit` and is drawn uniformly from `[delay/2, delay]`, so
+  `limit` is the longest a row is ever deferred.
+- **`MarkTimeout` is exported.** It is the bound on the post-publish mark and the deferral
+  write, the other side of the `lease > publish timeout + MarkTimeout` invariant, so a caller
+  sizing a lease no longer copies the number. Its value is unchanged (5s).
+- **`Observers(...)` combines observers.** It returns one `Observer` that calls each given
+  observer's callbacks in order and leaves a field nil when none of them set it.
+
 ### Changed
 
 - **Errors leave the package wrapped by [`werr`](https://github.com/gokern/werr).** Every
