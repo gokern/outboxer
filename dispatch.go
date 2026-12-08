@@ -28,7 +28,7 @@ func (r *Relay) dispatch(ctx context.Context) error {
 			return nil
 		}
 
-		rows, seen, err := r.claim(ctx, free)
+		rows, err := r.claim(ctx, free)
 		if err != nil {
 			// A claim that failed because the caller cancelled is shutdown, not
 			// failure. Without this every clean deploy reports itself as a
@@ -40,16 +40,10 @@ func (r *Relay) dispatch(ctx context.Context) error {
 			return werr.Wrapf(err, "claim from %s", r.cfg.table)
 		}
 
-		if seen == 0 {
+		if len(rows) == 0 {
 			return nil
 		}
 
-		// seen counts what the database returned, not what survived decoding.
-		// A batch skipped whole must not read as a drained outbox: due rows
-		// may be queued behind the ones the claim dropped, and sleeping here
-		// would strand them. Starting an empty batch starts nothing, so the
-		// loop claims again at once, and each round moves deeper into the
-		// queue because the skipped rows hold fresh leases.
 		r.startAll(ctx, rows)
 	}
 }
@@ -96,13 +90,24 @@ func (r *Relay) freeSlots(ctx context.Context) (int, bool) {
 	}
 }
 
+// claimedRow is a row the claim leased: the delivery, and the reason it could
+// not be decoded into one, if it could not.
+type claimedRow struct {
+	delivery Delivery
+
+	// invalid is non-nil when the row's stored contents cannot be represented as
+	// a Delivery. Such a row is never handed to PublishFunc; it takes the same
+	// path as a publish that failed with this error.
+	invalid error
+}
+
 // startAll hands every claimed row to a publisher.
 //
 // The slot is taken here and not inside the goroutine, because the dispatcher
 // sizes its next claim from this count and would otherwise claim against slots
 // it has already given away. The inflight count is the WaitGroup's own, which
 // is why that one is not incremented by hand.
-func (r *Relay) startAll(ctx context.Context, rows []Delivery) {
+func (r *Relay) startAll(ctx context.Context, rows []claimedRow) {
 	for _, row := range rows {
 		r.active.Add(1)
 
@@ -117,29 +122,22 @@ func (r *Relay) startAll(ctx context.Context, rows []Delivery) {
 // fixture, an operator at a psql prompt) can carry a value this package cannot
 // represent. Failing the scan on it would fail the batch after the claim had
 // already committed the leases: the relay would stop, Run is once-only, and
-// the restart would meet the same row again at lease expiry, forever. So the
-// row is skipped and reported, keeps its lease, and comes back until somebody
-// fixes it.
+// the restart would meet the same row again at lease expiry, forever.
 //
-// The count of rows the database returned comes back alongside the survivors,
-// because skipping makes the two zeros mean different things: no rows is a
-// drained outbox, while no survivors says nothing about the rows queued
-// behind them.
-func (r *Relay) claim(ctx context.Context, limit int) ([]Delivery, int, error) {
+// So the row is returned marked invalid and fails like a publish: the retry
+// policy decides when it is due again and Observer.Published reports it with
+// the decoding error. It is retried until somebody fixes the row, and it
+// blocks nothing behind it, since claims are unordered.
+func (r *Relay) claim(ctx context.Context, limit int) ([]claimedRow, error) {
 	rows, err := r.pool.Query(ctx, r.stmt.claim, r.cfg.lease.Seconds(), limit)
 	if err != nil {
-		return nil, 0, asSchemaError(err)
+		return nil, asSchemaError(err)
 	}
 	defer rows.Close()
 
-	var (
-		claimed []Delivery
-		seen    int
-	)
+	var claimed []claimedRow
 
 	for rows.Next() {
-		seen++
-
 		var (
 			delivery Delivery
 			raw      []byte
@@ -147,29 +145,29 @@ func (r *Relay) claim(ctx context.Context, limit int) ([]Delivery, int, error) {
 
 		err = rows.Scan(&delivery.ID, &delivery.Attempt, &delivery.Topic, &delivery.Payload, &raw, &delivery.CreatedAt)
 		if err != nil {
-			return nil, seen, werr.Wrapf(asSchemaError(err), "scan claimed row")
+			return nil, werr.Wrapf(asSchemaError(err), "scan claimed row")
 		}
+
+		var invalid error
 
 		delivery.Headers, err = decodeHeaders(raw)
 		if err != nil {
-			r.observeWarn(werr.Wrapf(err, "%s id=%d", r.cfg.table, delivery.ID))
-
-			continue
+			invalid = werr.Wrapf(err, "%s id=%d", r.cfg.table, delivery.ID)
 		}
 
-		claimed = append(claimed, delivery)
+		claimed = append(claimed, claimedRow{delivery: delivery, invalid: invalid})
 	}
 
 	err = rows.Err()
 	if err != nil {
-		return nil, seen, asSchemaError(err)
+		return nil, asSchemaError(err)
 	}
 
-	return claimed, seen, nil
+	return claimed, nil
 }
 
 // deliverRow runs one delivery and gives the slot back.
-func (r *Relay) deliverRow(ctx context.Context, delivery Delivery) {
+func (r *Relay) deliverRow(ctx context.Context, row claimedRow) {
 	defer func() {
 		r.active.Add(-1)
 
@@ -179,7 +177,7 @@ func (r *Relay) deliverRow(ctx context.Context, delivery Delivery) {
 		}
 	}()
 
-	r.deliver(ctx, delivery)
+	r.deliver(ctx, row)
 }
 
 // deliver publishes one row and records the outcome.
@@ -196,8 +194,14 @@ func (r *Relay) deliverRow(ctx context.Context, delivery Delivery) {
 // observer is told: every row published during that observer's call would be
 // another row the database does not know about, which is the exact thing
 // stopping exists to bound.
-func (r *Relay) deliver(ctx context.Context, delivery Delivery) {
-	err := r.publishOnce(ctx, delivery)
+func (r *Relay) deliver(ctx context.Context, row claimedRow) {
+	delivery := row.delivery
+
+	err := row.invalid
+	if err == nil {
+		err = r.publishOnce(ctx, delivery)
+	}
+
 	if err != nil {
 		r.deferRow(ctx, delivery, err)
 

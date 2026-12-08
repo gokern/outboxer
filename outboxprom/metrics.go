@@ -227,8 +227,6 @@ func warningKind(err error) string {
 		return "callback_panicked"
 	case errors.Is(err, outboxer.ErrRetryNegative):
 		return "retry_negative"
-	case errors.Is(err, outboxer.ErrHeadersNotStrings):
-		return "headers_not_strings"
 	case errors.Is(err, outboxer.ErrSchemaMismatch):
 		return "schema_mismatch"
 	case errors.Is(err, outboxer.ErrInvalidConfig):

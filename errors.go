@@ -79,11 +79,13 @@ var (
 	ErrRetryNegative = errors.New("outboxer: retry policy returned a negative delay; clamped to 0")
 
 	// ErrHeadersNotStrings reports a headers column this package cannot
-	// represent, and arrives through Observer.Warned. Only a hand-written row
-	// produces one: the write side always stores a flat object of strings.
+	// represent. Only a hand-written row produces one: the write side always
+	// stores a flat object of strings.
 	//
-	// Skipping the row is not fatal to the relay. It keeps its lease and comes
-	// back, so the advisory repeats until somebody fixes the row.
+	// The row is treated as a failed publish that never reached PublishFunc: the
+	// error arrives through RetryFunc, which decides when the row is due again,
+	// and through Observer.Published. It is not fatal to the relay, and the
+	// attempts repeat until somebody fixes the row.
 	ErrHeadersNotStrings = errors.New("outboxer: headers are not a JSON object of strings")
 )
 

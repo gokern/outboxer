@@ -85,9 +85,19 @@ const markTemplate = `UPDATE %s
 
 // deferTemplate pushes a failed row's due time out by the caller's policy.
 // attempts is not touched: the claim already counted this attempt.
+//
+// The deferral is fenced to the claim that produced it. A worker that outlives
+// its lease and resumes after another worker re-claimed the row would otherwise
+// overwrite that worker's due time, and with a long delay park a row somebody
+// else is already delivering. Matching on attempts makes the stale write a
+// no-op, because every claim increments it. published_at IS NULL keeps it off a
+// row that has meanwhile been delivered.
+//
+// The mark is deliberately not fenced the same way: a stale success must still
+// win, since the row did reach the broker.
 const deferTemplate = `UPDATE %s
    SET ready_at = clock_timestamp() + make_interval(secs => $2)
- WHERE id = $1`
+ WHERE id = $1 AND attempts = $3 AND published_at IS NULL`
 
 // pruneTemplate deletes one bounded batch of published rows past the retention
 // window. It touches only published rows, so it can never contend with the
