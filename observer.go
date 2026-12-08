@@ -40,6 +40,10 @@ type Observer struct {
 	// for instance, since a relay that cannot reach the broker is failing but
 	// not wedged.
 	//
+	// A row whose headers cannot be decoded is reported here too, with an error
+	// that matches ErrHeadersNotStrings and a Delivery whose Headers is nil: it
+	// is a failed publish that never reached PublishFunc.
+	//
 	// ctx is the context Run was given, detached from cancellation: values
 	// travel, so a tracer's baggage survives the async hop, but shutdown does
 	// not cancel it — an attempt that is finishing during shutdown still gets
@@ -86,8 +90,7 @@ type Observer struct {
 
 	// Warned carries the non-fatal advisories the relay cannot refuse and will
 	// not swallow: a poll interval at or above the lease, a RetryFunc whose
-	// negative return had to be clamped, a row whose headers could not be
-	// decoded, a deferral the database would not accept, a failed read of when
+	// negative return had to be clamped, a deferral the database would not accept, a failed read of when
 	// the next row falls due, and a callback of the caller's own that panicked.
 	//
 	// None of them stops delivery. All of them mean something is configured or

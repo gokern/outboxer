@@ -1,6 +1,8 @@
 package outboxer_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -214,6 +216,126 @@ func Test_Contention(t *testing.T) {
 			}
 
 			require.Equal(t, rows, countRows(t, pool, table), "and the old rows are gone")
+		})
+	})
+
+	// A delivery that outlives its lease finishes after the row was claimed
+	// again. What it records must not undo what the newer claim holds: a late
+	// failure must not move the row's due time, a late success must still count.
+	//
+	// The invariant normally keeps a delivery inside its lease, so the test breaks
+	// it on an already-built relay, as the double-publish test does: attempt 1
+	// stays in flight past a short lease, attempt 2 is claimed and stays in flight
+	// too, and only then does attempt 1 return.
+	t.Run("a stale delivery", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			shortLease = 2 * time.Second
+			farFuture  = time.Hour
+		)
+
+		type staleRun struct {
+			pool       *pgxpool.Pool
+			table      string
+			id         int64
+			releaseOld chan error
+			releaseNew chan struct{}
+			oldDone    chan error
+		}
+
+		// start runs a relay whose first attempt blocks until releaseOld
+		// delivers its outcome, and whose second attempt blocks until releaseNew
+		// closes. It returns once the second attempt is in flight.
+		start := func(t *testing.T, pool *pgxpool.Pool, table string) *staleRun {
+			t.Helper()
+
+			run := &staleRun{
+				pool: pool, table: table, id: insertRaw(t, pool, table, "evt", []byte("p")),
+				releaseOld: make(chan error, 1), releaseNew: make(chan struct{}), oldDone: make(chan error, 1),
+			}
+
+			secondStarted := make(chan struct{})
+
+			publish := func(_ context.Context, delivery outboxer.Delivery) error {
+				switch delivery.Attempt {
+				case 1:
+					return <-run.releaseOld
+				case 2:
+					close(secondStarted)
+					<-run.releaseNew
+
+					return nil
+				default:
+					return nil
+				}
+			}
+
+			relay, err := outboxer.NewRelay(pool, publish,
+				outboxer.WithTable(table),
+				outboxer.WithMaxConcurrency(4),
+				outboxer.WithPollInterval(20*time.Millisecond),
+				outboxer.WithRetry(func(outboxer.Delivery, error) time.Duration { return farFuture }),
+				outboxer.WithObserver(outboxer.Observer{
+					Published: func(_ context.Context, delivery outboxer.Delivery, err error) {
+						if delivery.Attempt == 1 {
+							run.oldDone <- err
+						}
+					},
+				}))
+			require.NoError(t, err)
+
+			outboxer.ShortenLeaseForTest(relay, shortLease)
+
+			relayRun(t, relay)
+
+			// Registered after the relay's own cleanup, so it runs first and
+			// lets the held delivery go before the relay is asked to stop.
+			t.Cleanup(func() {
+				select {
+				case <-run.releaseNew:
+				default:
+					close(run.releaseNew)
+				}
+			})
+
+			awaited(t, secondStarted, "the row was never claimed a second time")
+
+			return run
+		}
+
+		t.Run("that fails cannot push out the due time of the claim that replaced it", func(t *testing.T) {
+			t.Parallel()
+
+			withTable(t, 4, func(pool *pgxpool.Pool, table string) {
+				run := start(t, pool, table)
+
+				run.releaseOld <- errors.New("late failure")
+
+				require.Error(t, awaited(t, run.oldDone, "the stale delivery was never reported"))
+
+				state := readRow(t, pool, table, run.id)
+				require.GreaterOrEqual(t, state.attempts, 2)
+				require.Nil(t, state.publishedAt)
+				require.Less(t, time.Until(state.readyAt), time.Minute,
+					"the stale deferral must not park a row that another claim is delivering")
+			})
+		})
+
+		t.Run("that succeeds still marks the row published", func(t *testing.T) {
+			t.Parallel()
+
+			withTable(t, 4, func(pool *pgxpool.Pool, table string) {
+				run := start(t, pool, table)
+
+				run.releaseOld <- nil
+
+				require.NoError(t, awaited(t, run.oldDone, "the stale delivery was never reported"))
+
+				state := readRow(t, pool, table, run.id)
+				require.NotNil(t, state.publishedAt,
+					"the row did reach the broker, so the late success is recorded")
+			})
 		})
 	})
 }

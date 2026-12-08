@@ -224,7 +224,11 @@ func TestRelay_Run(t *testing.T) {
 	// would fail the whole batch after the claim had committed the leases and
 	// terminate Run — which is once-only, so the process would never recover and
 	// would meet the same row again at every lease expiry.
-	t.Run("a row with headers it cannot decode is skipped, not fatal", func(t *testing.T) {
+	//
+	// Such a row is a failed publish that never reached PublishFunc: the retry
+	// policy decides when it is due again, the observer hears about every attempt,
+	// and the rows around it are unaffected.
+	t.Run("a row with headers it cannot decode is retried like a failed publish", func(t *testing.T) {
 		t.Parallel()
 
 		withTable(t, 3, func(pool *pgxpool.Pool, table string) {
@@ -240,18 +244,33 @@ func TestRelay_Run(t *testing.T) {
 			alsoGood := insertRaw(t, pool, table, "good.second", []byte("c"))
 
 			published := newCollector(nil)
-			warned := make(chan error, 8)
+			failed := make(chan outboxer.Delivery, 32)
+			retried := make(chan error, 32)
+			advisories := newWarnings(t)
 
 			relay, err := outboxer.NewRelay(pool, published.Publish,
 				outboxer.WithTable(table),
 				outboxer.WithPollInterval(50*time.Millisecond),
+				outboxer.WithRetry(func(_ outboxer.Delivery, cause error) time.Duration {
+					select {
+					case retried <- cause:
+					default:
+					}
+
+					return 50 * time.Millisecond
+				}),
 				outboxer.WithObserver(outboxer.Observer{
-					Warned: func(err error) {
+					Published: func(_ context.Context, delivery outboxer.Delivery, err error) {
+						if err == nil {
+							return
+						}
+
 						select {
-						case warned <- err:
+						case failed <- delivery:
 						default:
 						}
 					},
+					Warned: advisories.observe,
 				}))
 			require.NoError(t, err)
 
@@ -261,28 +280,82 @@ func TestRelay_Run(t *testing.T) {
 				return published.count() == 2
 			})
 
+			// The poison row is attempted again and again, not left to a lease.
+			for range 2 {
+				delivery := awaited(t, failed, "the invalid row was never reported as a failed publish")
+				require.Equal(t, poison, delivery.ID)
+				require.Equal(t, "poison", delivery.Topic)
+				require.Nil(t, delivery.Headers)
+			}
+
 			require.NoError(t, stop(), "an undecodable row is not a storage failure")
 
 			delivered := published.ids()
 			require.ElementsMatch(t, []int64{good, alsoGood}, delivered)
 			require.NotContains(t, delivered, poison)
 
-			reported := awaited(t, warned, "the skipped row was never reported")
-			require.ErrorIs(t, reported, outboxer.ErrHeadersNotStrings,
-				"the advisory carries the sentinel, so a caller can match on it rather than on text")
-			require.Contains(t, reported.Error(), strconv.FormatInt(poison, 10))
-			require.Nil(t, readRow(t, pool, table, poison).publishedAt,
-				"and it is still there, unpublished, for somebody to fix")
+			cause := awaited(t, retried, "the retry policy was never asked about the invalid row")
+			require.ErrorIs(t, cause, outboxer.ErrHeadersNotStrings,
+				"the cause carries the sentinel, so a caller can match on it rather than on text")
+			require.Contains(t, cause.Error(), strconv.FormatInt(poison, 10))
+
+			state := readRow(t, pool, table, poison)
+			require.Nil(t, state.publishedAt, "and it is still there, unpublished, for somebody to fix")
+			require.GreaterOrEqual(t, state.attempts, 2)
+
+			for _, warning := range advisories.all() {
+				require.NotErrorIs(t, warning, outboxer.ErrHeadersNotStrings,
+					"a failed publish is reported through Published, not as an advisory")
+			}
 		})
 	})
 
-	// A claim batch skipped whole must not park the relay. Deciding "drained"
-	// from the filtered slice would make a batch of poison rows look exactly
-	// like an empty table: the relay would go to wait with due rows queued and
+	// Once the row is corrected the next attempt delivers it.
+	t.Run("a corrected row is delivered by a later attempt", func(t *testing.T) {
+		t.Parallel()
+
+		withTable(t, 3, func(pool *pgxpool.Pool, table string) {
+			var poison int64
+
+			err := pool.QueryRow(t.Context(), fmt.Sprintf(
+				`INSERT INTO %s (topic, payload, headers) VALUES ('poison', 'b', '[1]'::jsonb) RETURNING id`,
+				table)).Scan(&poison)
+			require.NoError(t, err)
+
+			published := newCollector(nil)
+
+			relay, err := outboxer.NewRelay(pool, published.Publish,
+				outboxer.WithTable(table),
+				outboxer.WithPollInterval(50*time.Millisecond),
+				outboxer.WithRetry(func(outboxer.Delivery, error) time.Duration { return 50 * time.Millisecond }))
+			require.NoError(t, err)
+
+			stop := relayRun(t, relay)
+
+			eventually(t, "the invalid row has been attempted", func() bool {
+				state, ok := tryReadRow(t.Context(), pool, table, poison)
+
+				return ok && state.attempts >= 1
+			})
+			require.Zero(t, published.count())
+
+			_, err = pool.Exec(t.Context(),
+				fmt.Sprintf(`UPDATE %s SET headers = '{"k":"v"}' WHERE id = $1`, table), poison)
+			require.NoError(t, err)
+
+			eventually(t, "the corrected row is delivered", func() bool { return published.count() == 1 })
+			require.NoError(t, stop())
+			require.Equal(t, map[string]string{"k": "v"}, published.all()[0].Headers)
+		})
+	})
+
+	// A batch of nothing but invalid rows must not park the relay. Deciding
+	// "drained" from the rows that reached PublishFunc would make a batch of
+	// poison rows look exactly like an empty table: the relay would go to wait with due rows queued and
 	// slots free — a poll interval lost per batch, and a total stall once
 	// poison recycles at lease expiry faster than that. The sibling test above
 	// cannot see this: its batch of three has survivors.
-	t.Run("a batch skipped whole does not park the relay", func(t *testing.T) {
+	t.Run("a batch of invalid rows does not park the relay", func(t *testing.T) {
 		t.Parallel()
 
 		withTable(t, 3, func(pool *pgxpool.Pool, table string) {

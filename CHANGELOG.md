@@ -18,6 +18,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A deferral applies only to the claim that produced it.** A failed publish is deferred
+  with `attempts = <the attempt that failed> AND published_at IS NULL`. A worker that resumes
+  after its lease expired and the row was claimed again no longer overwrites the new
+  claim's due time: the stale deferral writes nothing and schedules no wake-up, and
+  `Observer.Published` still reports the attempt. A mark stays unfenced on purpose: a stale success still
+  records the row as published.
+- **A row whose headers cannot be decoded is a failed publish, not a skipped row.** It used
+  to be reported through `Observer.Warned` and left to come back at lease expiry. It is now
+  deferred by `RetryFunc` like any failed publish, with an error that matches
+  `ErrHeadersNotStrings`, and is reported through `Observer.Published` with a `Delivery`
+  whose `Headers` is `nil`; `PublishFunc` is not called. `Observer.Warned` no longer
+  carries it. It is retried until the row is corrected, and it never stops the relay.
 - **Errors leave the package wrapped by [`werr`](https://github.com/gokern/werr).** Every
   error `outboxer` and `outboxprom` return or report through `Observer.Warned` now carries
   the call site of the layer that produced it, and the dependency is `github.com/gokern/werr/v2`.

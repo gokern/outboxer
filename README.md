@@ -171,10 +171,12 @@ gone absurd. That policy belongs to you, not here.
 That is the only shape `map[string]string` can hold. The write side always produces one:
 `nil` becomes `{}` and never `NULL`, and a key or value that is not valid UTF-8 is refused
 instead of letting `json.Marshal` quietly replace the bytes with U+FFFD. A row written by
-hand that carries something else (`{"n":1}`, an array, a nested object) is **skipped and
-reported through `Observer.Warned`**, neither delivered nor fatal: the rows around it go
-out, and it keeps its lease, so it comes back and is reported again instead of disappearing.
-`NULL` headers arrive as `nil`.
+hand that carries something else (`{"n":1}`, an array, a nested object) is **treated as a
+failed publish**: `PublishFunc` is not called, `RetryFunc` is asked when it is due again
+with an error that matches `ErrHeadersNotStrings`, and `Observer.Published` reports the
+attempt with that error (the delivery's `Headers` is `nil`). It is neither delivered nor
+fatal: the rows around it go out, and it is retried on your policy until somebody fixes the
+row. `NULL` headers arrive as `nil`.
 
 ### Keeping the schema correct is yours, and there is no `Check` method
 
@@ -288,7 +290,7 @@ shared handle.
 - **A `PublishFunc` that panics is a publish failure, not a crash.** The panic is recovered
   and reaches you through both `RetryFunc` and `Observer.Published`: `panics.Is(err)` reports
   it, and `panics.As(err)` gives you the value it was raised with and the frames it came
-  from. It is contained for the same reason skipping a row with undecodable headers does not
+  from. It is contained for the same reason a row with undecodable headers does not
   stop the relay: one message must not stop every other one. Uncontained, it would abandon
   every delivery in flight beside it, including rows already published and about to be
   marked, each of which returns at lease expiry as a duplicate. The same row would then meet
@@ -357,7 +359,7 @@ Every field is optional.
 | `Woke` | every time the relay stops waiting, the LISTEN session coming up included; the idle heartbeat |
 | `ListenerChanged` | once per LISTEN connection transition; `nil` means recovered. A first successful dial is not a transition and is not reported, so silence is not "down" |
 | `Pruned` | after each retention sweep, with the row count |
-| `Warned` | non-fatal advisories: a poll interval at or above the lease, a clamped negative retry, a row whose headers could not be decoded, a deferral the database refused, a failed read of when the next row falls due, a callback of yours that panicked |
+| `Warned` | non-fatal advisories: a poll interval at or above the lease, a clamped negative retry, a deferral the database refused, a failed read of when the next row falls due, a callback of yours that panicked |
 
 `Published` is one field on purpose. Splitting success from failure would lose the caller who
 answers both with the same signal, a liveness probe for instance, since a relay that cannot
