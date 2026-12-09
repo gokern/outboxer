@@ -25,9 +25,9 @@ import (
 // example that stopped matching the API would stop building, which is the way
 // documentation usually rots and here cannot.
 //
-// ExampleRelay_Run is the exception worth reading twice: it is the supervision
-// loop the README prescribes, and it is here because the two errors it handles
-// by returning are the two a caller must not retry through.
+// ExampleSupervise is the exception worth reading twice: it is the supervision
+// loop the README prescribes, and it returns instead of rebuilding on the two
+// errors a caller must not retry through.
 
 // The write side: the outbox row and the business data commit together, because
 // they go through the same handle.
@@ -163,57 +163,56 @@ func ExampleNewRelay() {
 	}
 }
 
-// Supervising the relay, which is what keeps an outbox draining across a
-// failover.
-//
-// Run is single-use, and a second call returns ErrAlreadyRun. It returns on any
-// storage failure, of which a connection dropped by a failover or a pooler
-// restart is the ordinary one. Carrying on therefore means building another
-// relay, not calling Run again.
+// Running one relay until the process shuts down. Run is single-use and
+// returns on any storage failure, so a process that must outlive a failover
+// calls Supervise instead; see ExampleSupervise.
 func ExampleRelay_Run() {
 	var (
 		pool    *pgxpool.Pool
 		publish func(ctx context.Context, delivery outboxer.Delivery) error
 	)
 
-	// The context your process shuts down on: cancelling it is what makes this
-	// loop return instead of building yet another relay.
+	relay, err := outboxer.NewRelay(pool, publish)
+	if err != nil {
+		return
+	}
+
+	// The context your process shuts down on: cancelling it is what makes Run
+	// return nil once every in-flight publish has finished and been recorded.
 	ctx := context.Background()
 
-	for {
-		relay, err := outboxer.NewRelay(pool, publish)
-		if err != nil {
-			// Configuration, not conditions: the next attempt fails identically,
-			// so looping here would spin forever.
-			slog.Error("outbox relay misconfigured", "err", err)
+	err = relay.Run(ctx)
+	if err != nil {
+		slog.Error("outbox relay stopped", "err", err)
+	}
+}
 
-			return
-		}
+// Supervising the relay, which is what keeps an outbox draining across a
+// failover: a fresh Relay is built after every failure, five seconds apart.
+// ErrPublishStalled and ErrShutdownIncomplete come back as the result instead
+// and mean the process should exit and be restarted, since their publisher
+// goroutines still hold pool connections. Any other result is a build error,
+// which is configuration and will not clear on a restart.
+func ExampleSupervise() {
+	var (
+		pool    *pgxpool.Pool
+		publish func(ctx context.Context, delivery outboxer.Delivery) error
+	)
 
-		err = relay.Run(ctx)
+	// The context your process shuts down on.
+	ctx := context.Background()
 
-		switch {
-		case ctx.Err() != nil:
-			return
+	err := outboxer.Supervise(ctx, func() (outboxer.Runner, error) {
+		return outboxer.NewRelay(pool, publish)
+	}, 5*time.Second, func(err error) {
+		slog.Warn("outbox relay stopped, rebuilding", "err", err)
+	})
 
-		case errors.Is(err, outboxer.ErrPublishStalled),
-			errors.Is(err, outboxer.ErrShutdownIncomplete):
-			// Both leave publisher goroutines running, and still holding pool
-			// connections. Nothing in Go can reclaim them, so rebuilding here
-			// would leak another set on every pass. End the process instead
-			// and let whatever supervises it start a clean one.
-			slog.Error("outbox relay needs a fresh process", "err", err)
-
-			return
-		}
-
-		slog.Error("outbox relay stopped, rebuilding", "err", err)
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
+	// A nil result is the context ending: a clean stop.
+	if errors.Is(err, outboxer.ErrPublishStalled) || errors.Is(err, outboxer.ErrShutdownIncomplete) {
+		slog.Error("outbox relay needs a fresh process", "err", err)
+	} else if err != nil {
+		slog.Error("outbox relay misconfigured", "err", err)
 	}
 }
 

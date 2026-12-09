@@ -338,10 +338,37 @@ every failure through `Observer.Published` and cancel the context you passed to 
 
 `Run` is single-use, and a second call returns `ErrAlreadyRun`. Keeping the outbox draining
 across a failover therefore means building another `Relay`, not calling `Run` again.
-[`ExampleRelay_Run`](example_test.go) is that loop. Two errors are the exception and should
-end the process instead: after `ErrPublishStalled` and `ErrShutdownIncomplete` the publisher
-goroutines are still running and still holding pool connections, so rebuilding in a loop
-leaks another set of them on every pass.
+`Supervise` is that loop:
+
+```go
+err := outboxer.Supervise(ctx, func() (outboxer.Runner, error) {
+	return outboxer.NewRelay(pool, publish)
+}, 5*time.Second, func(err error) {
+	slog.Warn("outbox relay stopped, rebuilding", "err", err)
+})
+```
+
+It builds a relay, runs it, and after any failure waits the backoff and builds the next one.
+`build` returns a `Runner`, which `*Relay` is, and is called once per attempt; it must return a new relay each time. Wrapping the relay in your own `Runner` is how a caller adds behavior per attempt, a panic recovery for instance. Supervise logs
+nothing: the optional callback sees every error it restarts on. The backoff is one fixed,
+positive wait; how long an unreachable database is worth waiting for is decided by
+cancelling `ctx`.
+
+It stops, and never rebuilds, in these cases:
+
+| Case | Returns |
+|---|---|
+| `ctx` ended, however the relay stopped | `nil` |
+| `ErrPublishStalled` or `ErrShutdownIncomplete` | that error, even if `ctx` ended too |
+| `ErrAlreadyRun` | that error at once |
+| `build` returned an error | that error at once, with no wait |
+
+After `ErrPublishStalled` and `ErrShutdownIncomplete` the publisher goroutines are still
+running and still holding pool connections, so rebuilding in a loop leaks another set of them
+on every pass. End the process instead and let whatever supervises it start a clean one.
+`ErrShutdownIncomplete` is reported even when the shutdown caused it, because it is the only
+signal that rows were published and not recorded. A build error is configuration, not a
+condition: the next attempt fails identically.
 
 ## Observability
 

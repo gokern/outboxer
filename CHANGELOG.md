@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`Supervise(ctx, build, backoff, onRestart)` and the `Runner` interface.** The rebuild loop the README and
+  `ExampleRelay_Run` described, as a function: it builds a fresh `Relay` after every failure
+  and waits one fixed backoff in between. It returns `nil` when `ctx` ends, and returns
+  `ErrPublishStalled`, `ErrShutdownIncomplete`, `ErrAlreadyRun` and a build error at once
+  without rebuilding, because the first two leave publisher goroutines running and the last
+  two repeat identically. `ErrShutdownIncomplete` is returned even when the shutdown caused
+  it. `ExampleRelay_Run` now shows a single run and `ExampleSupervise` the loop.
 - **`ExponentialBackoff(base, limit) RetryFunc`.** A ready-made policy for `WithRetry`: the
   delay doubles from `base` up to `limit` and is drawn uniformly from `[delay/2, delay]`, so
   `limit` is the longest a row is ever deferred.
