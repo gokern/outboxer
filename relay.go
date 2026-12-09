@@ -171,8 +171,8 @@ func NewRelay(pool *pgxpool.Pool, publish PublishFunc, opts ...RelayOption) (*Re
 //     Nothing was claimed and nothing was published, so the cost is delay and
 //     not correctness. The relay stops anyway, because how long an unreachable
 //     database is worth waiting for is the caller's policy and not this
-//     package's. Build another Relay and run that; ExampleRelay_Run is the
-//     supervisor this implies.
+//     package's. Build another Relay and run that; Supervise is the loop
+//     this implies.
 //   - A storage error from the mark. The row was published and the database
 //     does not know, so that duplicate is already guaranteed; stopping is what
 //     keeps it from becoming a stream of them.
