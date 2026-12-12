@@ -2,10 +2,10 @@ package outboxer
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 
 	"github.com/gokern/panics"
-	"github.com/gokern/werr/v2"
 )
 
 // Observer is how everything the relay does becomes visible. The package has no
@@ -90,8 +90,9 @@ type Observer struct {
 
 	// Warned carries the non-fatal advisories the relay cannot refuse and will
 	// not swallow: a poll interval at or above the lease, a RetryFunc whose
-	// negative return had to be clamped, a deferral the database would not accept, a failed read of when
-	// the next row falls due, and a callback of the caller's own that panicked.
+	// negative return had to be clamped, a deferral the database would not
+	// accept, a failed read of when the next row falls due, and a callback of
+	// the caller's own that panicked.
 	//
 	// None of them stops delivery. All of them mean something is configured or
 	// behaving in a way somebody should know about.
@@ -152,7 +153,7 @@ func (r *Relay) observeWarn(err error) {
 // notePanic forwards a contained callback panic to Warned, if there was one.
 func (r *Relay) notePanic(field string, err error) {
 	if err != nil {
-		r.observeWarn(werr.Wrapf(err, "Observer.%s", field))
+		r.observeWarn(fmt.Errorf("observer %s callback: %w", field, err))
 	}
 }
 

@@ -3,17 +3,18 @@
 Notable changes to `outboxer`. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.7.0 — 2026-12-12
+
+`outboxprom` follows as 0.6.0, requiring this version.
+
+> **Two things worth checking before upgrading.** A row whose headers cannot be decoded is now
+> retried through your `RetryFunc` instead of being reported and skipped, so a policy that
+> assumes every failure came from `PublishFunc` sees a new kind. And `outboxprom` no longer
+> has the `outbox_warnings_total{kind="headers_not_strings"}` series; dashboards and alerts
+> that read it should read `outbox_publish_total{result="error"}` instead.
 
 ### Added
 
-- **`Supervise(ctx, build, backoff, onRestart)` and the `Runner` interface.** The rebuild loop the README and
-  `ExampleRelay_Run` described, as a function: it builds a fresh `Relay` after every failure
-  and waits one fixed backoff in between. It returns `nil` when `ctx` ends, and returns
-  `ErrPublishStalled`, `ErrShutdownIncomplete`, `ErrAlreadyRun` and a build error at once
-  without rebuilding, because the first two leave publisher goroutines running and the last
-  two repeat identically. `ErrShutdownIncomplete` is returned even when the shutdown caused
-  it. `ExampleRelay_Run` now shows a single run and `ExampleSupervise` the loop.
 - **`ExponentialBackoff(base, limit) RetryFunc`.** A ready-made policy for `WithRetry`: the
   delay doubles from `base` up to `limit` and is drawn uniformly from `[delay/2, delay]`, so
   `limit` is the longest a row is ever deferred.
@@ -31,27 +32,47 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   claim's due time: the stale deferral writes nothing and schedules no wake-up, and
   `Observer.Published` still reports the attempt. A mark stays unfenced on purpose: a stale
   success still records the row as published.
-- **A row whose headers cannot be decoded is a failed publish, not a skipped row.** It used
-  to be reported through `Observer.Warned` and left to come back at lease expiry. It is now
-  deferred by `RetryFunc` like any failed publish, with an error that matches
-  `ErrHeadersNotStrings`, and is reported through `Observer.Published` with a `Delivery`
-  whose `Headers` is `nil`; `PublishFunc` is not called. `Observer.Warned` no longer
-  carries it. It is retried until the row is corrected, and it never stops the relay.
+- **A row whose headers cannot be decoded goes through the retry policy.** It used to be
+  reported through `Observer.Warned` and left to come back at lease expiry. It is now a
+  failed publish that never reached `PublishFunc`: `RetryFunc` decides when it is due again,
+  with an error that matches `ErrHeadersNotStrings`, and `Observer.Published` reports it with
+  a `Delivery` whose `Headers` is `nil`. `Observer.Warned` no longer carries it. It is retried
+  until the row is corrected, and it never stops the relay.
 - **`outboxprom`: the `warnings_total{kind="headers_not_strings"}` series is gone.** Nothing
   reaches `Observer.Warned` with that error any more, so the label could never move. Rows
   with undecodable headers are counted with every other failed publish, in
   `publish_total{result="error"}` and the attempts histogram. Alerts on the old label
   should watch those instead.
-- **Errors leave the package wrapped by [`werr`](https://github.com/gokern/werr).** Every
-  error `outboxer` and `outboxprom` return or report through `Observer.Warned` now carries
-  the call site of the layer that produced it, and the dependency is `github.com/gokern/werr/v2`.
-  `errors.Is` and `errors.As` see exactly what they saw before; `ErrInvalidMessage`,
-  `ErrHeadersNotStrings` and `ErrSchemaMismatch` are joined with their cause, so both stay
-  matchable.
-- **The text of every error changes.** `Error()` renders through `werr`'s formatter (the
-  wrapped operation, then the call-site frames), and the exported sentinels now begin with
-  `outboxer: ` themselves instead of relying on the wrap to add it. Match with `errors.Is`,
-  not on the text.
+- **Errors are plain wrapped errors.** The module no longer depends on `werr`: every error is
+  built with `fmt.Errorf` and `%w`, so `errors.Is` and `errors.As` see the same sentinels and
+  causes as before, and `Error()` is the wrapped message without call-site frames.
+  `ErrInvalidMessage`, `ErrHeadersNotStrings` and `ErrSchemaMismatch` still match together
+  with their cause. The text of some errors changes; match with `errors.Is`, not on the text.
+  Errors returned by your own callbacks are passed through as before.
+
+## 0.6.0 — 2026-10-14
+
+### Added
+
+- **`WithMaxPublishedRows(n)` bounds retained published rows by count.** After each sweep the
+  newest `n` published rows, ordered by `(published_at, id)`, are kept and older ones are
+  deleted in batches of 1000; pending rows are never removed. It works alone or beside
+  `WithRetention`, and a row is deleted when either policy makes it eligible. The limit is
+  soft: publication can exceed it between sweeps or while cleanup is blocked, and it does not
+  cap unpublished backlog, payload bytes or disk usage. `WithPruneInterval` now accepts
+  either policy.
+- **`migration/0002_index_published_order.up.sql`** adds the partial index
+  `(published_at, id) WHERE published_at IS NOT NULL` that count retention reads. It is
+  additive and also serves age scans. A normal index build blocks writers, so apply it in
+  a window you choose.
+
+## 0.5.1 — 2026-10-14
+
+### Fixed
+
+- **The claim and the retention sweeps fix their candidate set before updating or deleting.**
+  The candidate subquery is materialized, so a legal semi-join plan can no longer rescan a
+  limited subquery after each changed row.
 
 ## 0.5.0 — 2026-08-23
 

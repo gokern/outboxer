@@ -3,9 +3,9 @@ package outboxer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
-	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -55,7 +55,7 @@ func (r *Relay) pruneAge(ctx context.Context) (int64, error) {
 	var before time.Time
 	err := r.pool.QueryRow(ctx, "SELECT now() - make_interval(secs => $1)", r.cfg.retention.Seconds()).Scan(&before)
 	if err != nil {
-		return 0, werr.Wrapf(asSchemaError(err), "age cutoff")
+		return 0, fmt.Errorf("age cutoff: %w", asSchemaError(err))
 	}
 
 	return r.pruneBatches(ctx, r.stmt.prune, before)
@@ -72,7 +72,7 @@ func (r *Relay) pruneCount(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, werr.Wrapf(asSchemaError(err), "published count cutoff")
+		return 0, fmt.Errorf("published count cutoff: %w", asSchemaError(err))
 	}
 
 	return r.pruneBatches(ctx, r.stmt.pruneCount, before, id)
@@ -92,7 +92,7 @@ func (r *Relay) pruneBatches(ctx context.Context, statement string, args ...any)
 		}
 		tag, err := r.pool.Exec(ctx, statement, parameters...)
 		if err != nil {
-			return total, werr.Wrapf(asSchemaError(err), "prune %s", r.cfg.table)
+			return total, fmt.Errorf("prune %s: %w", r.cfg.table, asSchemaError(err))
 		}
 		total += tag.RowsAffected()
 		if tag.RowsAffected() < pruneBatch {

@@ -4,7 +4,6 @@ go 1.26.0
 
 require (
 	github.com/gokern/panics v1.0.0
-	github.com/gokern/werr/v2 v2.0.1-0.20261206192632-8468989645a1
 	github.com/jackc/pgx/v5 v5.12.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/goleak v1.3.0
