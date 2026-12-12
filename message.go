@@ -2,12 +2,10 @@ package outboxer
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/gokern/werr/v2"
 )
 
 // Message is an event to append to the outbox.
@@ -89,17 +87,17 @@ func encodeHeaders(headers map[string]string) (string, error) {
 
 	for key, value := range headers {
 		if !utf8.ValidString(key) || !utf8.ValidString(value) {
-			return "", werr.Wrapf(errHeaderNotUTF8, "key %q", key)
+			return "", fmt.Errorf("key %q: %w", key, errHeaderNotUTF8)
 		}
 
 		if strings.ContainsRune(key, 0) || strings.ContainsRune(value, 0) {
-			return "", werr.Wrapf(errHeaderHasNUL, "key %q", key)
+			return "", fmt.Errorf("key %q: %w", key, errHeaderHasNUL)
 		}
 	}
 
 	data, err := json.Marshal(headers)
 	if err != nil {
-		return "", werr.Wrapf(err, "marshal headers")
+		return "", fmt.Errorf("marshal headers: %w", err)
 	}
 
 	return string(data), nil
@@ -120,7 +118,7 @@ func decodeHeaders(raw []byte) (map[string]string, error) {
 
 	err := json.Unmarshal(raw, &headers)
 	if err != nil {
-		return nil, werr.Wrap(errors.Join(ErrHeadersNotStrings, err))
+		return nil, fmt.Errorf("%w: %w", ErrHeadersNotStrings, err)
 	}
 
 	return headers, nil

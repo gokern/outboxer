@@ -2,8 +2,8 @@ package outboxer
 
 import (
 	"errors"
+	"fmt"
 
-	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -127,13 +127,14 @@ func asSchemaError(err error) error {
 	}
 
 	if pgErr.Code == sqlstateUndefinedTable || pgErr.Code == sqlstateUndefinedColumn {
-		// Both verbs wrap. Naming the class must not cost the caller the cause:
+		// Both errors are wrapped, so errors.Is matches the sentinel and the
+		// cause. Naming the class must not cost the caller the cause:
 		// a generic handler that reads SQLSTATE, Detail, Hint and TableName off
 		// a *pgconn.PgError would otherwise get everything on a deadlock and
 		// nothing on the one error class this package went out of its way to
 		// name. For 42703 the Detail even names the column Postgres thought was
 		// meant.
-		return errors.Join(ErrSchemaMismatch, err)
+		return fmt.Errorf("%w: %w", ErrSchemaMismatch, err)
 	}
 
 	return err
@@ -142,5 +143,5 @@ func asSchemaError(err error) error {
 // invalidConfig builds an ErrInvalidConfig with the offending value spelled
 // out, so the message names what to change rather than that something is wrong.
 func invalidConfig(format string, args ...any) error {
-	return werr.Wrapf(ErrInvalidConfig, format, args...)
+	return fmt.Errorf("%w: %s", ErrInvalidConfig, fmt.Sprintf(format, args...))
 }

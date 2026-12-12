@@ -1,8 +1,6 @@
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/gokern/panics v1.0.0 h1:YUWho5lJ9y5WS5wo3PTsfMDcYNOKbb2AeAabw9xuqEk=
 github.com/gokern/panics v1.0.0/go.mod h1:oOS4YzVTEc20hoUpkTpj5pnP0hb0XNfAdpY/8w2kcjY=
-github.com/gokern/werr/v2 v2.0.1-0.20261206192632-8468989645a1 h1:yhtJAncuknOSrxbP2vLIVeTuaKrS1qdr+M+7nZcENK0=
-github.com/gokern/werr/v2 v2.0.1-0.20261206192632-8468989645a1/go.mod h1:IFL5AS3rqQPylS3ez0W+cn3DFt0Pu/hnl2bJ5zvk36I=
 github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsIM=
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 h1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=

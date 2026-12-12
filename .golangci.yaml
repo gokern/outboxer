@@ -59,7 +59,6 @@ linters:
             - $gostd
             - github.com/gokern/outboxer # the package's own test binaries
             - github.com/gokern/panics # the shared recovered-panic type
-            - github.com/gokern/werr/v2 # every error leaves the package wrapped, with its call site
             - github.com/jackc/pgx/v5 # the module's only external dependency
             - github.com/stretchr/testify # test-only, and stays that way
             - go.uber.org/goleak # test-only, and stays that way
@@ -76,7 +75,6 @@ linters:
             - $gostd
             - github.com/gokern/outboxer
             - github.com/gokern/panics # the shared recovered-panic type, for the warning label
-            - github.com/gokern/werr/v2 # the wrap every error leaves the package with
             - github.com/jackc/pgx/v5
             - github.com/stretchr/testify
             - github.com/prometheus/client_golang # outboxprom's reason to exist

@@ -2,11 +2,11 @@ package outboxer
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -136,10 +136,9 @@ func NewRelay(pool *pgxpool.Pool, publish PublishFunc, opts ...RelayOption) (*Re
 	}
 
 	if cfg.pollInterval >= cfg.lease {
-		relay.observeWarn(werr.Wrapf(
-			ErrInvalidConfig,
-			"poll interval %s is not below lease %s; a crashed replica's rows will be reclaimed late",
-			cfg.pollInterval, cfg.lease))
+		relay.observeWarn(fmt.Errorf(
+			"%w: poll interval %s is not below lease %s; a crashed replica's rows will be reclaimed late",
+			ErrInvalidConfig, cfg.pollInterval, cfg.lease))
 	}
 
 	return relay, nil
@@ -200,7 +199,7 @@ func (r *Relay) Run(ctx context.Context) error {
 	}
 
 	if !r.started.CompareAndSwap(false, true) {
-		return werr.Wrap(ErrAlreadyRun)
+		return ErrAlreadyRun
 	}
 
 	runCtx, stop := context.WithCancel(ctx)
@@ -284,8 +283,8 @@ func (r *Relay) awaitInflight() {
 		// exit. Here they have not. A caller with no Warned observer wired,
 		// which is every caller by default, would otherwise see a textbook
 		// clean shutdown.
-		r.setFatal(werr.Wrapf(ErrShutdownIncomplete, "%s: %d still running after %s",
-			r.cfg.table, r.active.Load(), r.cfg.publishTimeout+MarkTimeout))
+		r.setFatal(fmt.Errorf("%w: %s: %d still running after %s",
+			ErrShutdownIncomplete, r.cfg.table, r.active.Load(), r.cfg.publishTimeout+MarkTimeout))
 	}
 }
 

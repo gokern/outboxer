@@ -2,10 +2,10 @@ package outboxer
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/gokern/panics"
-	"github.com/gokern/werr/v2"
 )
 
 // retryDelay asks the caller's policy when a failed row is due again.
@@ -17,7 +17,7 @@ func (r *Relay) retryDelay(delivery Delivery, cause error) time.Duration {
 
 	panicked := panics.Catch(func() { delay = r.cfg.retry(delivery, cause) })
 	if panicked != nil {
-		r.observeWarn(werr.Wrapf(panicked, "RetryFunc for %s id=%d", r.cfg.table, delivery.ID))
+		r.observeWarn(fmt.Errorf("RetryFunc for %s id=%d: %w", r.cfg.table, delivery.ID, panicked))
 
 		return r.cfg.lease
 	}
@@ -37,8 +37,8 @@ func (r *Relay) retryDelay(delivery Delivery, cause error) time.Duration {
 func (r *Relay) deferRow(ctx context.Context, delivery Delivery, cause error) {
 	delay := r.retryDelay(delivery, cause)
 	if delay < 0 {
-		r.observeWarn(werr.Wrapf(ErrRetryNegative, "%s id=%d: delay %s",
-			r.cfg.table, delivery.ID, delay))
+		r.observeWarn(fmt.Errorf("%w: %s id=%d: delay %s",
+			ErrRetryNegative, r.cfg.table, delivery.ID, delay))
 
 		delay = 0
 	}
@@ -48,8 +48,8 @@ func (r *Relay) deferRow(ctx context.Context, delivery Delivery, cause error) {
 
 	tag, err := r.pool.Exec(deferCtx, r.stmt.deferTo, delivery.ID, delay.Seconds(), delivery.Attempt)
 	if err != nil {
-		r.observeWarn(werr.Wrapf(asSchemaError(err), "defer %s id=%d by %s",
-			r.cfg.table, delivery.ID, delay))
+		r.observeWarn(fmt.Errorf("defer %s id=%d by %s: %w",
+			r.cfg.table, delivery.ID, delay, asSchemaError(err)))
 	} else if tag.RowsAffected() > 0 {
 		// Zero rows means the claim moved on while this delivery was in flight:
 		// the row is leased again or already published, and its due time is

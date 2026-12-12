@@ -2,12 +2,10 @@ package outboxer
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -88,8 +86,8 @@ func (p *Producer) Insert(ctx context.Context, db Execer, msgs ...Message) error
 
 	_, err = db.Exec(ctx, p.sql, args.topics, args.payloads, args.headers, args.delays)
 	if err != nil {
-		return werr.Wrapf(asSchemaError(err), "insert %d message(s) into %s",
-			len(args.topics), p.table)
+		return fmt.Errorf("insert %d message(s) into %s: %w",
+			len(args.topics), p.table, asSchemaError(err))
 	}
 
 	return nil
@@ -139,36 +137,32 @@ func columnize(msgs []Message) (insertArgs, error) {
 	for i, msg := range msgs {
 		switch {
 		case msg.Topic == "":
-			return insertArgs{}, werr.Wrapf(errors.Join(ErrInvalidMessage, errEmptyTopic), "message %d", i)
+			return insertArgs{}, fmt.Errorf("%w: message %d: %w", ErrInvalidMessage, i, errEmptyTopic)
 		case !utf8.ValidString(msg.Topic):
 			// Postgres would reject this too, with SQLSTATE 22021 and no clue
 			// which message caused it.
-			return insertArgs{}, werr.Wrapf(errors.Join(ErrInvalidMessage, errTopicNotUTF8), "message %d", i)
+			return insertArgs{}, fmt.Errorf("%w: message %d: %w", ErrInvalidMessage, i, errTopicNotUTF8)
 		case strings.ContainsRune(msg.Topic, 0):
 			// Valid UTF-8, but text cannot hold it: without this arm the
 			// refusal would come from Postgres looking transient instead of
 			// permanent.
-			return insertArgs{}, werr.Wrapf(errors.Join(ErrInvalidMessage, errTopicHasNUL), "message %d", i)
+			return insertArgs{}, fmt.Errorf("%w: message %d: %w", ErrInvalidMessage, i, errTopicHasNUL)
 		case msg.Payload == nil:
-			return insertArgs{}, werr.Wrapf(
-				errors.Join(ErrInvalidMessage, errNilPayload),
-				"message %d (topic=%s)",
+			return insertArgs{}, fmt.Errorf(
+				"%w: message %d (topic=%s): %w",
+				ErrInvalidMessage,
 				i,
 				msg.Topic,
+				errNilPayload,
 			)
 		case msg.Delay < 0:
-			return insertArgs{}, werr.Wrapf(errors.Join(ErrInvalidMessage, errNegativeDelay),
-				"message %d (topic=%s, delay %s)", i, msg.Topic, msg.Delay)
+			return insertArgs{}, fmt.Errorf("%w: message %d (topic=%s, delay %s): %w",
+				ErrInvalidMessage, i, msg.Topic, msg.Delay, errNegativeDelay)
 		}
 
 		encoded, encodeErr := encodeHeaders(msg.Headers)
 		if encodeErr != nil {
-			return insertArgs{}, werr.Wrapf(
-				errors.Join(ErrInvalidMessage, encodeErr),
-				"message %d (topic=%s)",
-				i,
-				msg.Topic,
-			)
+			return insertArgs{}, fmt.Errorf("%w: message %d (topic=%s): %w", ErrInvalidMessage, i, msg.Topic, encodeErr)
 		}
 
 		args.topics[i] = msg.Topic
