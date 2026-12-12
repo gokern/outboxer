@@ -46,9 +46,9 @@ func SampleStatementForTest(table string) string {
 // StallAfterForTest shortens the stall threshold on an already-built relay.
 //
 // The threshold is twice the publish timeout plus MarkTimeout, and that bound is
-// deliberately not a knob, so the shortest stall a caller can
-// configure still takes ten seconds to declare itself. A test that waits that
-// long to watch one timer fire is a test nobody runs.
+// deliberately not a knob, so the shortest stall a caller can configure still
+// takes ten seconds to declare itself. A test that waits that long to watch one
+// timer fire is a test nobody runs.
 func StallAfterForTest(r *Relay, after time.Duration) {
 	r.cfg.stallAfter = after
 }

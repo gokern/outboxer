@@ -90,8 +90,9 @@ type Observer struct {
 
 	// Warned carries the non-fatal advisories the relay cannot refuse and will
 	// not swallow: a poll interval at or above the lease, a RetryFunc whose
-	// negative return had to be clamped, a deferral the database would not accept, a failed read of when
-	// the next row falls due, and a callback of the caller's own that panicked.
+	// negative return had to be clamped, a deferral the database would not
+	// accept, a failed read of when the next row falls due, and a callback of
+	// the caller's own that panicked.
 	//
 	// None of them stops delivery. All of them mean something is configured or
 	// behaving in a way somebody should know about.

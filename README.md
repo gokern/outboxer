@@ -15,24 +15,45 @@
 A transactional outbox for Postgres and Go. Write events to a table inside the same
 transaction as your business data; a relay claims them and hands each to your publish
 function, at-least-once, safely across replicas. Depends on `pgx`, and on
-[`gokern/panics`](https://github.com/gokern/panics), which has none of its own.
+[`gokern/panics`](https://github.com/gokern/panics), which has no dependencies of its own.
 
 ```go
 // Producer: built once at wiring time, then the row and the business data
 // commit together because they go through the same handle.
 producer, err := outboxer.NewProducer()
+if err != nil {
+	return err
+}
 
-tx, _ := pool.Begin(ctx)
-createUser(ctx, tx, user)
-producer.Insert(ctx, tx, outboxer.Message{
-    Topic:   "user.created",
-    Payload: data,
+tx, err := pool.Begin(ctx)
+if err != nil {
+	return err
+}
+defer tx.Rollback(ctx) // no-op once the transaction is committed
+
+if err := createUser(ctx, tx, user); err != nil {
+	return err
+}
+
+err = producer.Insert(ctx, tx, outboxer.Message{
+	Topic:   "user.created",
+	Payload: data,
 })
-tx.Commit(ctx)
+if err != nil {
+	return err
+}
+
+if err := tx.Commit(ctx); err != nil {
+	return err
+}
 
 // Relay, in its own binary or its own goroutine.
 relay, err := outboxer.NewRelay(pool, publish)
-err = relay.Run(ctx)
+if err != nil {
+	return err
+}
+
+return relay.Run(ctx)
 ```
 
 Wiring you can copy is in [`example_test.go`](example_test.go) and on pkg.go.dev. The rest
@@ -307,7 +328,7 @@ shared handle.
   because how long an unreachable database is worth waiting for is your policy and not this
   package's. A dropped connection is the ordinary cause and is not exotic: a failover, a
   pooler restart and an administrator's `pg_terminate_backend` all produce one, and it
-  clears by itself once the pool has cycled out its dead connections. See **Supervision**
+  clears by itself once the pool has cycled out its dead connections. See **Keeping the outbox draining**
   below, since `Run` is single-use and carrying on is not a matter of calling it again.
 - **A storage failure on the mark is fatal.** The row was published and the database does
   not know, so the duplicate is already guaranteed. The only thing left to control is that
@@ -334,41 +355,39 @@ shared handle.
 There is no circuit breaker. How many consecutive failures mean "stop" is policy: you see
 every failure through `Observer.Published` and cancel the context you passed to `Run`.
 
-### Supervision
+### Keeping the outbox draining
 
 `Run` is single-use, and a second call returns `ErrAlreadyRun`. Keeping the outbox draining
-across a failover therefore means building another `Relay`, not calling `Run` again.
-`Supervise` is that loop:
+across a failover therefore means building another `Relay`, not calling `Run` again, and
+the policy around that (how long to wait, how many restarts to allow, which errors end the
+process) is yours. A loop that builds a relay, runs it, and waits before the next one covers
+the common case:
 
 ```go
-err := outboxer.Supervise(ctx, func() (outboxer.Runner, error) {
-	return outboxer.NewRelay(pool, publish)
-}, 5*time.Second, func(err error) {
-	slog.Warn("outbox relay stopped, rebuilding", "err", err)
-})
+for ctx.Err() == nil {
+	relay, err := outboxer.NewRelay(pool, publish)
+	if err != nil {
+		return err // configuration: the next attempt fails identically
+	}
+
+	err = relay.Run(ctx)
+	if errors.Is(err, outboxer.ErrPublishStalled) || errors.Is(err, outboxer.ErrShutdownIncomplete) {
+		return err // publisher goroutines are still running; only a new process recovers
+	}
+
+	if ctx.Err() == nil {
+		slog.Warn("outbox relay stopped, rebuilding", "err", err)
+		time.Sleep(5 * time.Second) // or a timer that also watches ctx
+	}
+}
 ```
 
-It builds a relay, runs it, and after any failure waits the backoff and builds the next one.
-`build` returns a `Runner`, which `*Relay` is, and is called once per attempt; it must return a new relay each time. Wrapping the relay in your own `Runner` is how a caller adds behavior per attempt, a panic recovery for instance. Supervise logs
-nothing: the optional callback sees every error it restarts on. The backoff is one fixed,
-positive wait; how long an unreachable database is worth waiting for is decided by
-cancelling `ctx`.
-
-It stops, and never rebuilds, in these cases:
-
-| Case | Returns |
-|---|---|
-| `ctx` ended, however the relay stopped | `nil` |
-| `ErrPublishStalled` or `ErrShutdownIncomplete` | that error, even if `ctx` ended too |
-| `ErrAlreadyRun` | that error at once |
-| `build` returned an error | that error at once, with no wait |
-
-After `ErrPublishStalled` and `ErrShutdownIncomplete` the publisher goroutines are still
-running and still holding pool connections, so rebuilding in a loop leaks another set of them
-on every pass. End the process instead and let whatever supervises it start a clean one.
-`ErrShutdownIncomplete` is reported even when the shutdown caused it, because it is the only
-signal that rows were published and not recorded. A build error is configuration, not a
-condition: the next attempt fails identically.
+Two results must not be rebuilt through. After `ErrPublishStalled` and
+`ErrShutdownIncomplete` the publisher goroutines are still running and still holding pool
+connections, so rebuilding in a loop leaks another set of them on every pass. End the process
+instead and let whatever supervises it start a clean one. `ErrShutdownIncomplete` is
+reported even when the shutdown caused it, because it is the only signal that rows were
+published and not recorded. A construction error is configuration, not a condition.
 
 ## Observability
 
