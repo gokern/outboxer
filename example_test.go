@@ -2,7 +2,6 @@ package outboxer_test
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -24,10 +23,6 @@ import (
 // database/sql examples use. The compile is the guarantee that matters. An
 // example that stopped matching the API would stop building, which is the way
 // documentation usually rots and here cannot.
-//
-// ExampleSupervise is the exception worth reading twice: it is the supervision
-// loop the README prescribes, and it returns instead of rebuilding on the two
-// errors a caller must not retry through.
 
 // The write side: the outbox row and the business data commit together, because
 // they go through the same handle.
@@ -164,8 +159,8 @@ func ExampleNewRelay() {
 }
 
 // Running one relay until the process shuts down. Run is single-use and
-// returns on any storage failure, so a process that must outlive a failover
-// calls Supervise instead; see ExampleSupervise.
+// returns on any storage failure; a process that must outlive a failover builds
+// a new Relay for each attempt.
 func ExampleRelay_Run() {
 	var (
 		pool    *pgxpool.Pool
@@ -184,35 +179,6 @@ func ExampleRelay_Run() {
 	err = relay.Run(ctx)
 	if err != nil {
 		slog.Error("outbox relay stopped", "err", err)
-	}
-}
-
-// Supervising the relay, which is what keeps an outbox draining across a
-// failover: a fresh Relay is built after every failure, five seconds apart.
-// ErrPublishStalled and ErrShutdownIncomplete come back as the result instead
-// and mean the process should exit and be restarted, since their publisher
-// goroutines still hold pool connections. Any other result is a build error,
-// which is configuration and will not clear on a restart.
-func ExampleSupervise() {
-	var (
-		pool    *pgxpool.Pool
-		publish func(ctx context.Context, delivery outboxer.Delivery) error
-	)
-
-	// The context your process shuts down on.
-	ctx := context.Background()
-
-	err := outboxer.Supervise(ctx, func() (outboxer.Runner, error) {
-		return outboxer.NewRelay(pool, publish)
-	}, 5*time.Second, func(err error) {
-		slog.Warn("outbox relay stopped, rebuilding", "err", err)
-	})
-
-	// A nil result is the context ending: a clean stop.
-	if errors.Is(err, outboxer.ErrPublishStalled) || errors.Is(err, outboxer.ErrShutdownIncomplete) {
-		slog.Error("outbox relay needs a fresh process", "err", err)
-	} else if err != nil {
-		slog.Error("outbox relay misconfigured", "err", err)
 	}
 }
 
