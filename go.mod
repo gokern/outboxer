@@ -3,7 +3,7 @@ module github.com/gokern/outboxer
 go 1.26.0
 
 require (
-	github.com/gokern/panics v1.0.0
+	github.com/gokern/panics v1.1.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 	go.uber.org/goleak v1.3.0
